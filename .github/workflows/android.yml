@@ -5,17 +5,22 @@
 # app/build.gradle.kts (aturan: tiap update +1 angka belakang) lalu push
 # ke main — tidak perlu mengubah workflow ini.
 #
-# Signing release (supaya APK bisa MENG-UPDATE instalasi 1.1.18):
+# Signing release (supaya APK bisa MENG-UPDATE instalasi berikutnya):
 # isi 4 GitHub Secrets di repo Settings → Secrets and variables → Actions:
-#   KEYSTORE_BASE64    — file keystore lama (yang dipakai 1.1.18),
-#                         di-base64:  base64 -w0 keystore-lama.jks
+#   KEYSTORE_BASE64    — file keystore release (base64):
+#                         base64 -w0 muse-holder-release.keystore
 #   KEYSTORE_PASSWORD  — password keystore
 #   KEY_ALIAS          — alias key di dalam keystore
 #   KEY_PASSWORD       — password key
 # Bila secrets BELUM diisi, workflow tetap build APK DEBUG (untuk dites)
 # dengan nama artifact ...-debug. APK debug TIDAK bisa meng-update
-# instalasi lama (tanda tangan beda) — hanya APK release yang
-# ditandatangani keystore lama yang bisa.
+# instalasi release (tanda tangan beda) — hanya APK release yang
+# ditandatangani keystore yang sama yang bisa.
+#
+# Catatan: konteks `secrets` TIDAK bisa dipakai di dalam `if:` (GitHub
+# menolak workflow-nya). Karena itu keberadaan keystore dicek sekali
+# lewat shell di langkah "Check keystore secret", hasilnya dipakai
+# langkah berikut lewat outputs.
 
 name: Android CI
 
@@ -53,13 +58,22 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "Version: $VER"
 
+      - name: Check keystore secret
+        id: has-keystore
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "has-keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # --- Release (bila keystore tersedia di Secrets) ---
       - name: Decode keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: steps.has-keystore.outputs.has-keystore == 'true'
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.keystore
 
       - name: Build release APK
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: steps.has-keystore.outputs.has-keystore == 'true'
         run: >
           ./gradlew assembleRelease --stacktrace
           -PKEYSTORE_PATH=$GITHUB_WORKSPACE/release.keystore
@@ -68,13 +82,13 @@ jobs:
           -PKEY_PASSWORD="${{ secrets.KEY_PASSWORD }}"
 
       - name: Rename release APK
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: steps.has-keystore.outputs.has-keystore == 'true'
         run: >
           cp app/build/outputs/apk/release/app-release.apk
           muse-holder-${{ steps.version.outputs.version }}.apk
 
       - name: Upload release APK
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: steps.has-keystore.outputs.has-keystore == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: muse-holder-${{ steps.version.outputs.version }}
@@ -83,17 +97,17 @@ jobs:
 
       # --- Debug (fallback bila keystore belum diisi) ---
       - name: Build debug APK
-        if: ${{ secrets.KEYSTORE_BASE64 == '' }}
+        if: steps.has-keystore.outputs.has-keystore == 'false'
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Rename debug APK
-        if: ${{ secrets.KEYSTORE_BASE64 == '' }}
+        if: steps.has-keystore.outputs.has-keystore == 'false'
         run: >
           cp app/build/outputs/apk/debug/app-debug.apk
           muse-holder-${{ steps.version.outputs.version }}-debug.apk
 
       - name: Upload debug APK
-        if: ${{ secrets.KEYSTORE_BASE64 == '' }}
+        if: steps.has-keystore.outputs.has-keystore == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: muse-holder-${{ steps.version.outputs.version }}-debug
