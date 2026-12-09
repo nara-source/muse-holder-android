@@ -24,23 +24,27 @@ val appId = "com.sbmedia.museholder"
 // Signing release dibaca dari properti Gradle / env (diisi workflow CI
 // dari GitHub Secrets). Bila tidak diisi, build release tidak ditandatangani
 // dan workflow otomatis memakai assembleDebug sebagai gantinya.
-val keystorePath: String? =
+// Nama val memakai awalan `sign` dengan sengaja: di dalam blok
+// signingConfigs, `keyAlias`/`keyPassword` adalah properti milik
+// SigningConfig itu sendiri — menulis `keyAlias = keyAlias` di sana
+// hanya menugaskan properti ke dirinya sendiri dan nilainya tetap null.
+val signKeystorePath: String? =
     (project.findProperty("KEYSTORE_PATH") as String?)
         ?: System.getenv("KEYSTORE_PATH")
-val keystorePassword: String? =
+val signKeystorePassword: String? =
     (project.findProperty("KEYSTORE_PASSWORD") as String?)
         ?: System.getenv("KEYSTORE_PASSWORD")
-val keyAlias: String? =
+val signKeyAlias: String? =
     (project.findProperty("KEY_ALIAS") as String?)
         ?: System.getenv("KEY_ALIAS")
-val keyPassword: String? =
+val signKeyPassword: String? =
     (project.findProperty("KEY_PASSWORD") as String?)
         ?: System.getenv("KEY_PASSWORD")
 val releaseSigningReady =
-    !keystorePath.isNullOrBlank() && file(keystorePath).exists()
-        && !keystorePassword.isNullOrBlank()
-        && !keyAlias.isNullOrBlank()
-        && !keyPassword.isNullOrBlank()
+    !signKeystorePath.isNullOrBlank() && file(signKeystorePath).exists()
+        && !signKeystorePassword.isNullOrBlank()
+        && !signKeyAlias.isNullOrBlank()
+        && !signKeyPassword.isNullOrBlank()
 
 android {
     namespace = appId
@@ -60,11 +64,11 @@ android {
     signingConfigs {
         create("release") {
             if (releaseSigningReady) {
-                storeFile = file(keystorePath!!)
+                storeFile = file(signKeystorePath!!)
                 storeType = "PKCS12"
-                storePassword = keystorePassword
-                keyAlias = keyAlias
-                keyPassword = keyPassword
+                storePassword = signKeystorePassword
+                keyAlias = signKeyAlias
+                keyPassword = signKeyPassword
             }
         }
     }
