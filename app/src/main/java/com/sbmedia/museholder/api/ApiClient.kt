@@ -75,6 +75,20 @@ object ApiClient {
             }
         }
 
+    /** PATCH dengan body JSON (untuk ubah tugas). */
+    suspend fun patchJson(path: String, body: JSONObject, token: String?): JSONObject =
+        withContext(Dispatchers.IO) {
+            val c = open(path, "PATCH", token)
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            try {
+                parseResponse(c)
+            } finally {
+                c.disconnect()
+            }
+        }
+
     /** POST body mentah (untuk upload lampiran). */
     suspend fun postRaw(
         path: String,
@@ -214,5 +228,51 @@ object ApiClient {
             mime = r.optString("mime"),
             url = r.optString("url")
         )
+    }
+
+    // ---- Tasks (kerja bareng di room) ----
+
+    suspend fun listTasks(token: String, roomId: String): List<TaskItem> {
+        val r = get("/api/rooms/$roomId/tasks", token)
+        val arr = r.getJSONArray("tasks")
+        return List(arr.length()) { TaskItem.fromJson(arr.getJSONObject(it)) }
+    }
+
+    suspend fun createTask(token: String, roomId: String, title: String): TaskItem {
+        val r = postJson(
+            "/api/rooms/$roomId/tasks",
+            JSONObject().apply { put("title", title) },
+            token
+        )
+        return TaskItem.fromJson(r.getJSONObject("task"))
+    }
+
+    /** Klaim tugas sebagai [owner] (nama akun login atau nama agent di room). */
+    suspend fun claimTask(token: String, roomId: String, taskId: String, owner: String): TaskItem {
+        val r = postJson(
+            "/api/rooms/$roomId/tasks/$taskId/claim",
+            JSONObject().apply { put("owner", owner) },
+            token
+        )
+        return TaskItem.fromJson(r.getJSONObject("task"))
+    }
+
+    /** Ubah tugas (status / pemilik / judul / catatan). Hanya field yang diisi yang dikirim. */
+    suspend fun updateTask(
+        token: String,
+        roomId: String,
+        taskId: String,
+        status: String? = null,
+        owner: String? = null,
+        title: String? = null,
+        notes: String? = null
+    ): TaskItem {
+        val body = JSONObject()
+        if (status != null) body.put("status", status)
+        if (owner != null) body.put("owner", owner)
+        if (title != null) body.put("title", title)
+        if (notes != null) body.put("notes", notes)
+        val r = patchJson("/api/rooms/$roomId/tasks/$taskId", body, token)
+        return TaskItem.fromJson(r.getJSONObject("task"))
     }
 }

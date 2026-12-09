@@ -28,13 +28,17 @@ import androidx.compose.ui.unit.dp
 /**
  * Layar masuk / daftar (login lokal email + kata sandi).
  * Login Google belum didukung — butuh GOOGLE_CLIENT_ID di server.
+ * Mode tambah akun: masuk dengan akun lain tanpa menghapus akun yang ada.
  */
 @Composable
 fun AuthScreen(
     busy: Boolean,
     error: String?,
     onLogin: (email: String, password: String) -> Unit,
-    onRegister: (name: String, email: String, password: String) -> Unit
+    onRegister: (name: String, email: String, password: String) -> Unit,
+    isAddAccount: Boolean = false,
+    showCancel: Boolean = false,
+    onCancelAdd: () -> Unit = {}
 ) {
     var isRegister by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -54,10 +58,24 @@ fun AuthScreen(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = if (isRegister) "Buat akun baru" else "Masuk ke akunmu",
+            text = if (isRegister) {
+                "Buat akun baru"
+            } else if (isAddAccount) {
+                "Tambah akun lain"
+            } else {
+                "Masuk ke akunmu"
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (isAddAccount) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Akun yang sudah masuk tetap tersimpan — kamu bisa ganti akun kapan saja dari layar room.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Spacer(Modifier.height(24.dp))
 
         if (isRegister) {
@@ -128,6 +146,14 @@ fun AuthScreen(
                 if (isRegister) "Sudah punya akun? Masuk"
                 else "Belum punya akun? Daftar"
             )
+        }
+        if (showCancel) {
+            TextButton(
+                onClick = onCancelAdd,
+                enabled = !busy
+            ) {
+                Text("Batal")
+            }
         }
     }
 }

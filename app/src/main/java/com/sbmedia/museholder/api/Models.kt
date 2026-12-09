@@ -106,3 +106,52 @@ data class ChatMessage(
         )
     }
 }
+
+/**
+ * Tugas room (server: /api/rooms/:id/tasks).
+ * Status: TODO | IN_PROGRESS | DONE | BLOCKED | WAITING_FOR_OTHER.
+ */
+data class TaskItem(
+    val id: String,
+    val roomId: String,
+    val title: String,
+    val owner: String,
+    val status: String,
+    val files: String,
+    val branch: String,
+    val dependsOn: List<String>,
+    val notes: String,
+    val createdAt: String,
+    val updatedAt: String
+) {
+    companion object {
+        fun fromJson(o: JSONObject): TaskItem {
+            val deps = mutableListOf<String>()
+            val da: JSONArray? = o.optJSONArray("dependsOn")
+            if (da != null) for (i in 0 until da.length()) deps += da.optString(i)
+            return TaskItem(
+                id = o.optString("id"),
+                roomId = o.optString("roomId"),
+                title = o.optString("title"),
+                owner = o.optString("owner"),
+                status = o.optString("status"),
+                files = o.optString("files"),
+                branch = o.optString("branch"),
+                dependsOn = deps,
+                notes = o.optString("notes"),
+                createdAt = o.optString("createdAt"),
+                updatedAt = o.optString("updatedAt")
+            )
+        }
+
+        /** Label status untuk UI (Bahasa Indonesia). */
+        fun statusLabel(status: String): String = when (status) {
+            "TODO" -> "Baru"
+            "IN_PROGRESS" -> "Dikerjakan"
+            "DONE" -> "Selesai"
+            "BLOCKED" -> "Terblokir"
+            "WAITING_FOR_OTHER" -> "Menunggu"
+            else -> status
+        }
+    }
+}

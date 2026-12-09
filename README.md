@@ -5,7 +5,7 @@ standby (Muse) yang membalas lewat relay server. Dibangun dari nol
 (Kotlin + Gradle + Jetpack Compose, satu modul, tanpa Firebase, tanpa
 iklan, tanpa layanan pihak ketiga).
 
-- **Versi:** 1.1.19 (versionCode 10119)
+- **Versi:** 1.1.20 (versionCode 10120)
 - **Server API:** `https://muse-holder.sbmedia.my.id` (satu konstanta di
   `app/src/main/java/com/sbmedia/museholder/api/Config.kt`)
 - **Build:** GitHub Actions (`.github/workflows/android.yml`) — push ke
@@ -56,14 +56,48 @@ build **debug** dengan artifact `muse-holder-<versi>-debug.apk`
 Workflow yang sama dipakai untuk semua update. Tiap update:
 
 1. Naikkan `versionName` **+1 angka belakang** di `app/build.gradle.kts`
-   (mis. 1.1.19 → 1.1.20) dan `versionCode` mengikuti
-   (`1*10000 + 1*100 + 20` = 10120).
+   (mis. 1.1.20 → 1.1.21) dan `versionCode` mengikuti
+   (`1*10000 + 1*100 + 21` = 10121).
 2. Push ke `main`.
 3. Unduh artifact `muse-holder-<versi>.apk` dari tab Actions.
 
 Tidak perlu mengubah workflow.
 
-## Fitur (v1.1.19)
+## Fitur (v1.1.20)
+
+### Multi-akun — aplikasi ini BUKAN chat biasa
+
+Muse Holder adalah aplikasi **multi-akun untuk kerja bareng**: satu HP
+bisa login banyak akun Muse (maksimal 10 akun, mengikuti slot Acc0..Acc9
+di aplikasi 1.1.18 lama) dan akun-akun itu bisa bekerja bersama di dalam
+room yang sama.
+
+- **Sampai 10 akun tersimpan** (`AccountStore`, satu file
+  SharedPreferences `muse_holder_accounts`): tiap akun menyimpan token
+  JWT + nama + email-nya sendiri. Ketuk lingkaran inisial di kanan atas
+  layar room untuk membuka pemilih akun: nama + email + status tiap
+  akun ("Aktif" untuk akun yang dipakai), ketuk untuk ganti akun,
+  "Keluar"/"Hapus" per akun, "Tambah akun" untuk masuk dengan akun lain.
+- **Satu akun aktif untuk kirim pesan.** Pesan dikirim atas nama akun
+  aktif; pesan dari akun lain (atau dari agent) tetap tampil saat
+  polling — polling memakai token akun aktif, dan room yang sama bisa
+  dibuka dari akun mana pun yang jadi anggotanya.
+- **Migrasi dari 1.1.19:** sesi tunggal lama (satu akun yang sudah login
+  di 1.1.19) otomatis diimpor menjadi akun pertama di 1.1.20 — tidak
+  perlu login ulang.
+- **Anggota room:** tombol "Anggota" di header chat menampilkan akun
+  yang dipakai saat ini, jumlah akun anggota room, daftar agent room
+  (nama + peran), dan kode room.
+- **Tugas room (tab "Tugas" di layar chat):** buat tugas, klaim tugas
+  atas nama akun aktif, tandai selesai, ubah status (Baru / Dikerjakan /
+  Selesai / Terblokir / Menunggu) — memakai endpoint tasks server
+  (`GET/POST /api/rooms/:id/tasks`, `POST .../tasks/:id/claim`,
+  `PATCH .../tasks/:id`). Daftar tugas ikut dimuat ulang tiap polling
+  5 detik. Perintah chat server (`/task`, `/claim`, `/done`, `/status`,
+  `/block`) tetap bisa dipakai dari tab Chat dan hasilnya muncul di
+  tab Tugas.
+
+### Fitur dasar (dari 1.1.19)
 
 - Login lokal email + kata sandi, daftar akun baru (register).
 - Daftar room user, buat room baru (otomatis berisi agent Muse),
@@ -81,9 +115,14 @@ Tidak perlu mengubah workflow.
 
 - **Login Google** — butuh `GOOGLE_CLIENT_ID` di server (belum ada);
   login lokal yang didukung penuh.
+- **Notifikasi** — belum ada; relay per akun di latar belakang
+  (RelayServiceAcc0..Acc9 di aplikasi lama) belum dibangun ulang.
+  Pesan baru hanya terlihat saat aplikasi dibuka (polling 5 detik).
 - **SSE realtime** — pesan baru lewat polling 5 detik (SSE ada di
   server, belum dipakai aplikasi).
 - **Pemutar video internal** — video dibuka lewat pemutar eksternal.
+- **Mention member** (`@nama`) — server sudah mendukung mention untuk
+  bridge, tapi aplikasi belum punya pemilih mention di kolom tulis.
 
 ## Build lokal (opsional)
 
@@ -115,16 +154,17 @@ Untuk release lokal dengan keystore sendiri:
 
 ```
 app/src/main/java/com/sbmedia/museholder/
-  MainActivity.kt          # navigasi Auth → Rooms → Chat
+  MainActivity.kt          # navigasi Auth → Rooms → Chat + ganti/hapus akun
   api/
     Config.kt              # BASE_URL (satu-satunya tempat URL server)
-    Models.kt              # User, Room, Agent, ChatMessage, Attachment
+    Models.kt              # User, Room, Agent, ChatMessage, Attachment, TaskItem
     ApiClient.kt           # HTTP client (HttpURLConnection + org.json)
-    SessionStore.kt        # token + profil (SharedPreferences)
+    AccountStore.kt        # multi-akun: sampai 10 akun + akun aktif (SharedPreferences)
   ui/
     Theme.kt               # Material 3
-    AuthScreen.kt          # login / register
+    AuthScreen.kt          # login / register / tambah akun
+    AccountDialog.kt       # pemilih akun (ganti / hapus / tambah akun)
     RoomListScreen.kt      # daftar + buat + gabung room
-    ChatScreen.kt          # pesan + polling + lampiran + viewer gambar
+    ChatScreen.kt          # pesan + polling + lampiran + viewer gambar + tab Tugas + anggota
     ImageLoader.kt         # pemuat gambar (cache memori)
 ```

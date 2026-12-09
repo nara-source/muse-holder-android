@@ -55,10 +55,10 @@ android {
         minSdk = 26
         targetSdk = 34
         // Aturan versi user: tiap update HANYA +1 angka belakang.
-        // Update ini: 1.1.19 (sebelumnya 1.1.18).
-        // versionCode = 1*10000 + 1*100 + 19 = 10119, selalu naik.
-        versionCode = 10119
-        versionName = "1.1.19"
+        // Update ini: 1.1.20 (sebelumnya 1.1.19).
+        // versionCode = 1*10000 + 1*100 + 20 = 10120, selalu naik.
+        versionCode = 10120
+        versionName = "1.1.20"
     }
 
     signingConfigs {

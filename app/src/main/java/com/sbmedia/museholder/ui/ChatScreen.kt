@@ -26,12 +26,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -57,6 +63,7 @@ import com.sbmedia.museholder.api.ApiException
 import com.sbmedia.museholder.api.Attachment
 import com.sbmedia.museholder.api.ChatMessage
 import com.sbmedia.museholder.api.Room
+import com.sbmedia.museholder.api.TaskItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -82,10 +89,19 @@ class ChatViewModel(
         private set
     var viewerImageUrl by mutableStateOf<String?>(null)
 
+    // ---- Tugas room (kerja bareng) ----
+    var tasks by mutableStateOf<List<TaskItem>>(emptyList())
+        private set
+    var tasksLoading by mutableStateOf(false)
+        private set
+    var taskError by mutableStateOf<String?>(null)
+        private set
+
     private var pollJob: Job? = null
 
     init {
         refresh()
+        refreshTasks()
         pollJob = viewModelScope.launch {
             while (isActive) {
                 delay(POLL_INTERVAL_MS)
@@ -126,6 +142,74 @@ class ChatViewModel(
                 messages = ApiClient.listMessages(token, room.id)
             } catch (_: Exception) {
                 // Abaikan — polling berikutnya mencoba lagi.
+            }
+            try {
+                tasks = ApiClient.listTasks(token, room.id)
+            } catch (_: Exception) {
+                // Abaikan — polling berikutnya mencoba lagi.
+            }
+        }
+    }
+
+    fun refreshTasks() {
+        viewModelScope.launch {
+            tasksLoading = true
+            taskError = null
+            try {
+                tasks = ApiClient.listTasks(token, room.id)
+            } catch (e: ApiException) {
+                taskError = e.message ?: "Gagal memuat tugas"
+            } catch (_: Exception) {
+                taskError = "Tidak bisa terhubung ke server"
+            } finally {
+                tasksLoading = false
+            }
+        }
+    }
+
+    /** Buat tugas baru di room ini (status awal TODO, tanpa pemilik). */
+    fun createTask(title: String) {
+        val t = title.trim()
+        if (t.isEmpty()) return
+        viewModelScope.launch {
+            taskError = null
+            try {
+                val created = ApiClient.createTask(token, room.id, t)
+                tasks = tasks + created
+            } catch (e: ApiException) {
+                taskError = e.message ?: "Gagal membuat tugas"
+            } catch (_: Exception) {
+                taskError = "Tidak bisa terhubung ke server"
+            }
+        }
+    }
+
+    /** Klaim tugas atas nama akun aktif (nama user login). */
+    fun claimTask(task: TaskItem) {
+        viewModelScope.launch {
+            taskError = null
+            try {
+                val updated = ApiClient.claimTask(token, room.id, task.id, userName)
+                tasks = tasks.map { if (it.id == task.id) updated else it }
+            } catch (e: ApiException) {
+                taskError = e.message ?: "Gagal mengklaim tugas"
+            } catch (_: Exception) {
+                taskError = "Tidak bisa terhubung ke server"
+            }
+        }
+    }
+
+    /** Ubah status tugas (TODO / IN_PROGRESS / DONE / BLOCKED / WAITING_FOR_OTHER). */
+    fun updateTaskStatus(task: TaskItem, status: String) {
+        viewModelScope.launch {
+            taskError = null
+            try {
+                val updated = ApiClient.updateTask(token, room.id, task.id, status = status)
+                tasks = tasks.map { if (it.id == task.id) updated else it }
+            } catch (e: ApiException) {
+                taskError = e.message ?: "Gagal mengubah status"
+            } catch (_: Exception) {
+                taskError = "Tidak bisa terhubung ke server"
             }
         }
     }
@@ -215,6 +299,8 @@ fun ChatScreen(
 ) {
     val context = LocalContext.current
     var input by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf(0) }
+    var showMembers by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val agentNames = remember(room) { room.agents.map { it.name }.toSet() }
 
@@ -247,6 +333,9 @@ fun ChatScreen(
                 },
                 navigationIcon = {
                     TextButton(onClick = onBack) { Text("‹ Room") }
+                },
+                actions = {
+                    TextButton(onClick = { showMembers = true }) { Text("Anggota") }
                 }
             )
         }
@@ -256,92 +345,108 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            if (vm.loading && vm.messages.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    reverseLayout = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(vm.messages.reversed(), key = { it.id }) { msg ->
-                        MessageBubble(
-                            msg = msg,
-                            isMine = msg.sender == userName,
-                            isAgent = msg.sender in agentNames,
-                            onImageClick = { vm.viewerImageUrl = it },
-                            onVideoClick = { url ->
-                                try {
-                                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                                        setDataAndType(Uri.parse(url), "video/*")
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Chat") })
+                Tab(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    text = { Text("Tugas (${vm.tasks.size})") }
+                )
+            }
+            if (tab == 0) {
+                if (vm.loading && vm.messages.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        reverseLayout = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(vm.messages.reversed(), key = { it.id }) { msg ->
+                            MessageBubble(
+                                msg = msg,
+                                isMine = msg.sender == userName,
+                                isAgent = msg.sender in agentNames,
+                                onImageClick = { vm.viewerImageUrl = it },
+                                onVideoClick = { url ->
+                                    try {
+                                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(Uri.parse(url), "video/*")
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                        vm.viewerImageUrl = null
                                     }
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {
-                                    vm.viewerImageUrl = null
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
-            }
 
-            if (vm.error != null) {
-                Text(
-                    vm.error!!,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-            }
-            if (vm.uploading) {
+                if (vm.error != null) {
+                    Text(
+                        vm.error!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                }
+                if (vm.uploading) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Mengunggah lampiran…", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    TextButton(
+                        onClick = { pickImage.launch("image/*") },
+                        enabled = !vm.uploading && !vm.sending
+                    ) { Text("Gambar") }
+                    TextButton(
+                        onClick = { pickVideo.launch("video/*") },
+                        enabled = !vm.uploading && !vm.sending
+                    ) { Text("Video") }
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        placeholder = { Text("Tulis pesan…") },
+                        singleLine = false,
+                        maxLines = 4,
+                        modifier = Modifier.weight(1f)
+                    )
                     Spacer(Modifier.width(8.dp))
-                    Text("Mengunggah lampiran…", style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = {
+                            vm.sendText(input)
+                            input = ""
+                        },
+                        enabled = !vm.sending && !vm.uploading && input.isNotBlank()
+                    ) { Text("Kirim") }
                 }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    onClick = { pickImage.launch("image/*") },
-                    enabled = !vm.uploading && !vm.sending
-                ) { Text("Gambar") }
-                TextButton(
-                    onClick = { pickVideo.launch("video/*") },
-                    enabled = !vm.uploading && !vm.sending
-                ) { Text("Video") }
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("Tulis pesan…") },
-                    singleLine = false,
-                    maxLines = 4,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        vm.sendText(input)
-                        input = ""
-                    },
-                    enabled = !vm.sending && !vm.uploading && input.isNotBlank()
-                ) { Text("Kirim") }
+            } else {
+                TasksTab(vm = vm, userName = userName)
             }
         }
+    }
+
+    if (showMembers) {
+        MembersDialog(room = room, userName = userName, onDismiss = { showMembers = false })
     }
 
     vm.viewerImageUrl?.let { url ->
@@ -520,4 +625,209 @@ private fun FullImageDialog(url: String, onDismiss: () -> Unit) {
             }
         }
     }
+}
+
+/** Tab daftar tugas room: buat tugas, klaim, tandai selesai, ubah status. */
+@Composable
+private fun TasksTab(vm: ChatViewModel, userName: String) {
+    var newTitle by remember { mutableStateOf("") }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = newTitle,
+                onValueChange = { newTitle = it },
+                placeholder = { Text("Judul tugas baru…") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    vm.createTask(newTitle)
+                    newTitle = ""
+                },
+                enabled = newTitle.isNotBlank()
+            ) { Text("Buat") }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (vm.taskError != null) {
+            Text(
+                vm.taskError!!,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = { vm.refreshTasks() }) { Text("Muat ulang") }
+            Text(
+                "${vm.tasks.size} tugas",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (vm.tasksLoading && vm.tasks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+        } else if (vm.tasks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Belum ada tugas di room ini.\nBuat tugas dari kolom di atas,\natau kirim /task <judul> di chat.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(vm.tasks, key = { it.id }) { task ->
+                    TaskCard(
+                        task = task,
+                        userName = userName,
+                        onClaim = { vm.claimTask(task) },
+                        onStatus = { vm.updateTaskStatus(task, it) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskCard(
+    task: TaskItem,
+    userName: String,
+    onClaim: () -> Unit,
+    onStatus: (String) -> Unit
+) {
+    var showStatusMenu by remember { mutableStateOf(false) }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(task.title, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    TaskItem.statusLabel(task.status),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = when (task.status) {
+                        "DONE" -> MaterialTheme.colorScheme.primary
+                        "BLOCKED" -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (task.owner.isNotBlank()) {
+                        "Pemilik: ${task.owner}" + if (task.owner == userName) " (kamu)" else ""
+                    } else {
+                        "Belum ada pemilik"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (task.notes.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(task.notes, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(
+                "ID: ${task.id}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (task.status == "TODO" || task.status == "WAITING_FOR_OTHER" || task.owner.isBlank()) {
+                    Button(onClick = onClaim) { Text("Klaim") }
+                }
+                if (task.status == "IN_PROGRESS") {
+                    Button(onClick = { onStatus("DONE") }) { Text("Selesai") }
+                }
+                Box {
+                    TextButton(onClick = { showStatusMenu = true }) { Text("Status ▾") }
+                    DropdownMenu(
+                        expanded = showStatusMenu,
+                        onDismissRequest = { showStatusMenu = false }
+                    ) {
+                        listOf("TODO", "IN_PROGRESS", "DONE", "BLOCKED", "WAITING_FOR_OTHER")
+                            .forEach { st ->
+                                DropdownMenuItem(
+                                    text = { Text(TaskItem.statusLabel(st)) },
+                                    onClick = {
+                                        showStatusMenu = false
+                                        onStatus(st)
+                                    }
+                                )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Dialog daftar anggota room: akun anggota + agent + kode room. */
+@Composable
+private fun MembersDialog(room: Room, userName: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Anggota room") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Kamu masuk sebagai $userName",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "Akun anggota: ${room.members.size} akun terdaftar di room ini.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (room.agents.isNotEmpty()) {
+                    Text("Agent di room ini:", style = MaterialTheme.typography.titleSmall)
+                    room.agents.forEach { agent ->
+                        Text(
+                            "• ${agent.name}" +
+                                if (agent.role.isNotBlank()) " — ${agent.role}" else "",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+                Text(
+                    "Kode room: ${room.code}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Tutup") }
+        }
+    )
 }

@@ -1,5 +1,6 @@
 package com.sbmedia.museholder.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,8 +11,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -32,9 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sbmedia.museholder.api.Account
 import com.sbmedia.museholder.api.ApiClient
 import com.sbmedia.museholder.api.ApiException
 import com.sbmedia.museholder.api.Room
@@ -108,11 +113,16 @@ class RoomsViewModel(private val token: String) : ViewModel() {
 fun RoomListScreen(
     vm: RoomsViewModel,
     userName: String,
+    accounts: List<Account>,
+    activeAccountId: String,
     onOpenRoom: (Room) -> Unit,
-    onLogout: () -> Unit
+    onSwitchAccount: (String) -> Unit,
+    onAddAccount: () -> Unit,
+    onRemoveAccount: (String) -> Unit
 ) {
     var showCreate by remember { mutableStateOf(false) }
     var showJoin by remember { mutableStateOf(false) }
+    var showAccounts by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.refresh() }
 
@@ -121,7 +131,22 @@ fun RoomListScreen(
             TopAppBar(
                 title = { Text("Room — $userName") },
                 actions = {
-                    TextButton(onClick = onLogout) { Text("Keluar") }
+                    // Lingkaran inisial akun aktif — ketuk untuk buka pemilih akun.
+                    val initial = userName.take(1).uppercase().ifBlank { "?" }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .clickable { showAccounts = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            initial,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
             )
         },
@@ -208,6 +233,20 @@ fun RoomListScreen(
                     onOpenRoom(room)
                 }
             }
+        )
+    }
+    if (showAccounts) {
+        AccountDialog(
+            accounts = accounts,
+            activeAccountId = activeAccountId,
+            maxAccounts = 10,
+            onDismiss = { showAccounts = false },
+            onSwitch = onSwitchAccount,
+            onAdd = {
+                showAccounts = false
+                onAddAccount()
+            },
+            onRemove = onRemoveAccount
         )
     }
 }
