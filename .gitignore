@@ -1,0 +1,26 @@
+# Gradle
+.gradle/
+build/
+
+# Local configuration
+local.properties
+
+# Android Studio
+*.iml
+.idea/
+.DS_Store
+/captures
+.externalNativeBuild
+.cxx
+
+# Keystore — JANGAN PERNAH di-commit. Keystore asli hanya ada di
+# GitHub Secrets (KEYSTORE_BASE64) untuk signing release di CI.
+*.jks
+*.keystore
+release.keystore
+keystore/
+
+# Build outputs
+app/build/
+*.apk
+*.aab

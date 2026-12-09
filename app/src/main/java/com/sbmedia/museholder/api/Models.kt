@@ -1,0 +1,108 @@
+package com.sbmedia.museholder.api
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class User(val id: String, val name: String, val email: String) {
+    companion object {
+        fun fromJson(o: JSONObject) = User(
+            id = o.optString("id"),
+            name = o.optString("name"),
+            email = o.optString("email")
+        )
+    }
+}
+
+data class Agent(val id: String, val name: String, val role: String, val kind: String) {
+    companion object {
+        fun fromJson(o: JSONObject) = Agent(
+            id = o.optString("id"),
+            name = o.optString("name"),
+            role = o.optString("role"),
+            kind = o.optString("kind")
+        )
+    }
+}
+
+data class Room(
+    val id: String,
+    val name: String,
+    val description: String,
+    val ownerId: String,
+    val code: String,
+    val members: List<String>,
+    val agents: List<Agent>,
+    val createdAt: String
+) {
+    companion object {
+        fun fromJson(o: JSONObject): Room {
+            val members = mutableListOf<String>()
+            val ma: JSONArray? = o.optJSONArray("members")
+            if (ma != null) for (i in 0 until ma.length()) members += ma.optString(i)
+            val agents = mutableListOf<Agent>()
+            val aa: JSONArray? = o.optJSONArray("agents")
+            if (aa != null) for (i in 0 until aa.length()) agents += Agent.fromJson(aa.getJSONObject(i))
+            return Room(
+                id = o.optString("id"),
+                name = o.optString("name"),
+                description = o.optString("description"),
+                ownerId = o.optString("ownerId"),
+                code = o.optString("code"),
+                members = members,
+                agents = agents,
+                createdAt = o.optString("createdAt")
+            )
+        }
+    }
+}
+
+data class Attachment(
+    val kind: String,
+    val name: String,
+    val size: Long,
+    val mime: String,
+    val url: String
+) {
+    companion object {
+        fun fromJson(o: JSONObject) = Attachment(
+            kind = o.optString("kind"),
+            name = o.optString("name"),
+            size = o.optLong("size"),
+            mime = o.optString("mime"),
+            url = o.optString("url")
+        )
+
+        fun toJson(a: Attachment) = JSONObject().apply {
+            put("kind", a.kind)
+            put("name", a.name)
+            put("size", a.size)
+            put("mime", a.mime)
+            put("url", a.url)
+        }
+    }
+
+    val isImage: Boolean get() = kind == "image" || mime.startsWith("image/")
+    val isVideo: Boolean get() = kind == "video" || mime.startsWith("video/")
+}
+
+data class ChatMessage(
+    val id: String,
+    val roomId: String,
+    val sender: String,
+    val text: String,
+    val kind: String,
+    val ts: String,
+    val attachment: Attachment?
+) {
+    companion object {
+        fun fromJson(o: JSONObject) = ChatMessage(
+            id = o.optString("id"),
+            roomId = o.optString("roomId"),
+            sender = o.optString("sender"),
+            text = o.optString("text"),
+            kind = o.optString("kind"),
+            ts = o.optString("ts"),
+            attachment = if (o.isNull("attachment")) null else Attachment.fromJson(o.getJSONObject("attachment"))
+        )
+    }
+}

@@ -1,0 +1,523 @@
+package com.sbmedia.museholder.ui
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.sbmedia.museholder.api.ApiClient
+import com.sbmedia.museholder.api.ApiException
+import com.sbmedia.museholder.api.Attachment
+import com.sbmedia.museholder.api.ChatMessage
+import com.sbmedia.museholder.api.Room
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+private const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024L
+private const val POLL_INTERVAL_MS = 5_000L
+
+class ChatViewModel(
+    private val token: String,
+    private val room: Room,
+    private val userName: String
+) : ViewModel() {
+    var messages by mutableStateOf<List<ChatMessage>>(emptyList())
+        private set
+    var loading by mutableStateOf(true)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var sending by mutableStateOf(false)
+        private set
+    var uploading by mutableStateOf(false)
+        private set
+    var viewerImageUrl by mutableStateOf<String?>(null)
+
+    private var pollJob: Job? = null
+
+    init {
+        refresh()
+        pollJob = viewModelScope.launch {
+            while (isActive) {
+                delay(POLL_INTERVAL_MS)
+                refreshQuiet()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        pollJob?.cancel()
+        super.onCleared()
+    }
+
+    fun setError(message: String) {
+        error = message
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            loading = true
+            error = null
+            try {
+                messages = ApiClient.listMessages(token, room.id)
+            } catch (e: ApiException) {
+                error = e.message ?: "Gagal memuat pesan"
+            } catch (_: Exception) {
+                error = "Tidak bisa terhubung ke server"
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    /** Poll berkala: gagal diam-diam, pesan lama tetap tampil. */
+    private fun refreshQuiet() {
+        viewModelScope.launch {
+            try {
+                messages = ApiClient.listMessages(token, room.id)
+            } catch (_: Exception) {
+                // Abaikan — polling berikutnya mencoba lagi.
+            }
+        }
+    }
+
+    fun sendText(text: String) {
+        val t = text.trim()
+        if (t.isEmpty() || sending) return
+        viewModelScope.launch {
+            sending = true
+            error = null
+            try {
+                ApiClient.sendMessage(token, room.id, userName, t, null)
+                refreshQuiet()
+            } catch (e: ApiException) {
+                error = e.message ?: "Gagal mengirim pesan"
+            } catch (_: Exception) {
+                error = "Tidak bisa terhubung ke server"
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    fun sendAttachment(bytes: ByteArray, filename: String, mime: String) {
+        if (uploading) return
+        viewModelScope.launch {
+            uploading = true
+            error = null
+            try {
+                val att = ApiClient.uploadAttachment(token, room.id, bytes, filename, mime)
+                ApiClient.sendMessage(token, room.id, userName, "", att)
+                refreshQuiet()
+            } catch (e: ApiException) {
+                error = e.message ?: "Gagal mengunggah lampiran"
+            } catch (_: Exception) {
+                error = "Tidak bisa terhubung ke server"
+            } finally {
+                uploading = false
+            }
+        }
+    }
+}
+
+private fun Context.uriFileName(uri: Uri): String {
+    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0) {
+                val name = c.getString(idx)
+                if (!name.isNullOrBlank()) return name
+            }
+        }
+    }
+    return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "lampiran"
+}
+
+private fun guessMime(context: Context, uri: Uri, filename: String): String {
+    context.contentResolver.getType(uri)?.let { return it }
+    return when (filename.substringAfterLast('.', "").lowercase()) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        "mp4" -> "video/mp4"
+        "webm" -> "video/webm"
+        "mov" -> "video/quicktime"
+        else -> "application/octet-stream"
+    }
+}
+
+private fun formatTs(ts: String): String =
+    ts.replace("T", " ").take(16)
+
+private fun formatSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(
+    vm: ChatViewModel,
+    room: Room,
+    userName: String,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    var input by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val agentNames = remember(room) { room.agents.map { it.name }.toSet() }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) handlePickedFile(context, vm, uri)
+    }
+    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) handlePickedFile(context, vm, uri)
+    }
+
+    LaunchedEffect(vm.messages.size) {
+        if (vm.messages.isNotEmpty()) listState.animateScrollToItem(0)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(room.name, style = MaterialTheme.typography.titleMedium)
+                        val agents = room.agents.joinToString(", ") { it.name }
+                        if (agents.isNotBlank()) {
+                            Text(
+                                "Agent: $agents",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    TextButton(onClick = onBack) { Text("‹ Room") }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            if (vm.loading && vm.messages.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    reverseLayout = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(vm.messages.reversed(), key = { it.id }) { msg ->
+                        MessageBubble(
+                            msg = msg,
+                            isMine = msg.sender == userName,
+                            isAgent = msg.sender in agentNames,
+                            onImageClick = { vm.viewerImageUrl = it },
+                            onVideoClick = { url ->
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(Uri.parse(url), "video/*")
+                                    }
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                    vm.viewerImageUrl = null
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (vm.error != null) {
+                Text(
+                    vm.error!!,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+            if (vm.uploading) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Mengunggah lampiran…", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = { pickImage.launch("image/*") },
+                    enabled = !vm.uploading && !vm.sending
+                ) { Text("Gambar") }
+                TextButton(
+                    onClick = { pickVideo.launch("video/*") },
+                    enabled = !vm.uploading && !vm.sending
+                ) { Text("Video") }
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    placeholder = { Text("Tulis pesan…") },
+                    singleLine = false,
+                    maxLines = 4,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        vm.sendText(input)
+                        input = ""
+                    },
+                    enabled = !vm.sending && !vm.uploading && input.isNotBlank()
+                ) { Text("Kirim") }
+            }
+        }
+    }
+
+    vm.viewerImageUrl?.let { url ->
+        FullImageDialog(url = url, onDismiss = { vm.viewerImageUrl = null })
+    }
+}
+
+private fun handlePickedFile(context: Context, vm: ChatViewModel, uri: Uri) {
+    val filename = context.uriFileName(uri)
+    val mime = guessMime(context, uri, filename)
+    val bytes = try {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    } catch (_: Exception) {
+        null
+    }
+    if (bytes == null || bytes.isEmpty()) return
+    if (bytes.size > MAX_ATTACHMENT_BYTES) {
+        vm.setError("File terlalu besar — maks 10 MB")
+        return
+    }
+    vm.sendAttachment(bytes, filename, mime)
+}
+
+@Composable
+private fun MessageBubble(
+    msg: ChatMessage,
+    isMine: Boolean,
+    isAgent: Boolean,
+    onImageClick: (String) -> Unit,
+    onVideoClick: (String) -> Unit
+) {
+    if (msg.kind == "system") {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                msg.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+        }
+        return
+    }
+    val bubbleColor = if (isMine) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val align = if (isMine) Alignment.End else Alignment.Start
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = align
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                msg.sender,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (isAgent) {
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "agent",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                formatTs(msg.ts),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(bubbleColor)
+                .padding(10.dp)
+        ) {
+            Column {
+                msg.attachment?.let { att ->
+                    AttachmentView(att = att, onImageClick = onImageClick, onVideoClick = onVideoClick)
+                    if (msg.text.isNotBlank()) Spacer(Modifier.height(6.dp))
+                }
+                if (msg.text.isNotBlank()) {
+                    Text(msg.text, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentView(
+    att: Attachment,
+    onImageClick: (String) -> Unit,
+    onVideoClick: (String) -> Unit
+) {
+    if (att.isImage) {
+        val bitmap = rememberBitmap(att.url)
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = att.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onImageClick(att.url) }
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Memuat gambar…", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    } else if (att.isVideo) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .clickable { onVideoClick(att.url) }
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("▶", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(att.name, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Video • ${formatSize(att.size)} — ketuk untuk memutar",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    } else {
+        Text(
+            "Lampiran: ${att.name} (${formatSize(att.size)})",
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
+}
+
+@Composable
+private fun FullImageDialog(url: String, onDismiss: () -> Unit) {
+    val bitmap: Bitmap? = rememberBitmap(url)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.9f))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                CircularProgressIndicator()
+            }
+        }
+    }
+}
