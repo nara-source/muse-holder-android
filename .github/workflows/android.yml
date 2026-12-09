@@ -44,6 +44,13 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Default action ini memasang paket `tools` + `platform-tools`,
+          # tapi paket `tools` sudah tidak ada lagi di repositori SDK
+          # (sdkmanager exit 1: "Failed to find package 'tools'").
+          # Pasang platform-tools saja; platform + build-tools dipasang
+          # di langkah berikut.
+          packages: platform-tools
 
       - name: Install platform & build tools
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
