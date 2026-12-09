@@ -1,3 +1,7 @@
 <resources>
-    <style name="Theme.MuseHolder" parent="Theme.Material3.DayNight.NoActionBar" />
+    <!-- Tema XML hanya untuk jendela/splash sebelum Compose jalan; semua
+         tampilan diatur di ui/Theme.kt (Compose Material3). Parent harus
+         tema platform — Theme.Material3.* hanya ada di library View
+         com.google.android.material yang tidak dipakai proyek ini. -->
+    <style name="Theme.MuseHolder" parent="android:Theme.Material.Light.NoActionBar" />
 </resources>
