@@ -1,5 +1,7 @@
 package com.sbmedia.museholder.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -25,7 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -58,6 +62,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sbmedia.museholder.api.Agent
 import com.sbmedia.museholder.api.ApiClient
 import com.sbmedia.museholder.api.ApiException
 import com.sbmedia.museholder.api.Attachment
@@ -70,7 +75,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024L
-private const val POLL_INTERVAL_MS = 5_000L
+/** Polling pesan server tiap 10 detik (seperti aplikasi lama 1.1.18). Tanpa SSE. */
+private const val POLL_INTERVAL_MS = 10_000L
 
 class ChatViewModel(
     private val token: String,
@@ -97,6 +103,14 @@ class ChatViewModel(
     var taskError by mutableStateOf<String?>(null)
         private set
 
+    // ---- Room + anggota (dialog Anggota) ----
+    var roomState by mutableStateOf(room)
+        private set
+    var membersBusy by mutableStateOf(false)
+        private set
+    var membersError by mutableStateOf<String?>(null)
+        private set
+
     private var pollJob: Job? = null
 
     init {
@@ -117,6 +131,87 @@ class ChatViewModel(
 
     fun showError(message: String) {
         error = message
+    }
+
+    /** Muat ulang data room (agents + moderator) sesudah diubah. */
+    fun refreshRoom() {
+        viewModelScope.launch {
+            try {
+                roomState = ApiClient.getRoom(token, room.id)
+            } catch (_: Exception) {
+                // Abaikan — data lama tetap tampil.
+            }
+        }
+    }
+
+    /** Tambah agent ke room pakai NAMA (bukan lewat login). */
+    fun addAgent(name: String, role: String, kind: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        viewModelScope.launch {
+            membersBusy = true
+            membersError = null
+            try {
+                ApiClient.addRoomAgent(token, room.id, n, role.trim(), kind)
+                refreshRoom()
+            } catch (e: ApiException) {
+                membersError = e.message ?: "Gagal menambah agent"
+            } catch (_: Exception) {
+                membersError = "Tidak bisa terhubung ke server"
+            } finally {
+                membersBusy = false
+            }
+        }
+    }
+
+    /** Hapus agent room (409 bila masih punya tugas IN_PROGRESS). */
+    fun removeAgent(agent: Agent) {
+        viewModelScope.launch {
+            membersBusy = true
+            membersError = null
+            try {
+                ApiClient.deleteRoomAgent(token, room.id, agent.id)
+                refreshRoom()
+            } catch (e: ApiException) {
+                membersError = e.message ?: "Gagal menghapus agent"
+            } catch (_: Exception) {
+                membersError = "Tidak bisa terhubung ke server"
+            } finally {
+                membersBusy = false
+            }
+        }
+    }
+
+    /** Pilih moderator room (nama agent) atau kosongkan (null). */
+    fun setModerator(name: String?) {
+        viewModelScope.launch {
+            membersBusy = true
+            membersError = null
+            try {
+                ApiClient.setModerator(token, room.id, name)
+                refreshRoom()
+            } catch (e: ApiException) {
+                membersError = e.message ?: "Gagal mengubah moderator"
+            } catch (_: Exception) {
+                membersError = "Tidak bisa terhubung ke server"
+            } finally {
+                membersBusy = false
+            }
+        }
+    }
+
+    /** Hapus room ini (hanya pemilik). */
+    fun deleteRoom(onDone: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                ApiClient.deleteRoom(token, room.id)
+                onDone()
+            } catch (e: ApiException) {
+                error = e.message ?: "Gagal menghapus room"
+            } catch (_: Exception) {
+                error = "Tidak bisa terhubung ke server"
+            }
+        }
     }
 
     fun refresh() {
@@ -295,14 +390,17 @@ fun ChatScreen(
     vm: ChatViewModel,
     room: Room,
     userName: String,
-    onBack: () -> Unit
+    isOwner: Boolean,
+    onBack: () -> Unit,
+    onDeleteRoom: () -> Unit
 ) {
     val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
     var showMembers by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val agentNames = remember(room) { room.agents.map { it.name }.toSet() }
+    val currentRoom = vm.roomState
+    val agentNames = remember(currentRoom) { currentRoom.agents.map { it.name }.toSet() }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) handlePickedFile(context, vm, uri)
@@ -320,8 +418,8 @@ fun ChatScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(room.name, style = MaterialTheme.typography.titleMedium)
-                        val agents = room.agents.joinToString(", ") { it.name }
+                        Text(currentRoom.name, style = MaterialTheme.typography.titleMedium)
+                        val agents = currentRoom.agents.joinToString(", ") { it.name }
                         if (agents.isNotBlank()) {
                             Text(
                                 "Agent: $agents",
@@ -431,13 +529,14 @@ fun ChatScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Button(
+                    GradientButton(
+                        text = "Kirim",
                         onClick = {
                             vm.sendText(input)
                             input = ""
                         },
                         enabled = !vm.sending && !vm.uploading && input.isNotBlank()
-                    ) { Text("Kirim") }
+                    )
                 }
             } else {
                 TasksTab(vm = vm, userName = userName)
@@ -446,7 +545,17 @@ fun ChatScreen(
     }
 
     if (showMembers) {
-        MembersDialog(room = room, userName = userName, onDismiss = { showMembers = false })
+        MembersDialog(
+            vm = vm,
+            room = currentRoom,
+            userName = userName,
+            isOwner = isOwner,
+            onDismiss = { showMembers = false },
+            onDeleteRoom = {
+                showMembers = false
+                vm.deleteRoom(onDeleteRoom)
+            }
+        )
     }
 
     vm.viewerImageUrl?.let { url ->
@@ -792,42 +901,229 @@ private fun TaskCard(
     }
 }
 
-/** Dialog daftar anggota room: akun anggota + agent + kode room. */
+/** Dialog Anggota room: daftar agent, tambah agent pakai nama, hapus agent, pilih moderator, salin kode room, hapus room. */
 @Composable
-private fun MembersDialog(room: Room, userName: String, onDismiss: () -> Unit) {
+private fun MembersDialog(
+    vm: ChatViewModel,
+    room: Room,
+    userName: String,
+    isOwner: Boolean,
+    onDismiss: () -> Unit,
+    onDeleteRoom: () -> Unit
+) {
+    val context = LocalContext.current
+    var newName by remember { mutableStateOf("") }
+    var newRole by remember { mutableStateOf("") }
+    var newKind by remember { mutableStateOf("custom") }
+    var showKindMenu by remember { mutableStateOf(false) }
+    var showModeratorMenu by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var codeCopied by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Anggota room") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
                     "Kamu masuk sebagai $userName",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Text(
-                    "Akun anggota: ${room.members.size} akun terdaftar di room ini.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (room.moderator.isNotBlank()) {
+                    Text(
+                        "Moderator: ${room.moderator}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = BrandBlue
+                    )
+                }
+                Text("Agent di room ini:", style = MaterialTheme.typography.titleSmall)
+                if (room.agents.isEmpty()) {
+                    Text(
+                        "Belum ada agent.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                room.agents.forEach { agent ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "• ${agent.name}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (agent.role.isNotBlank()) {
+                                Text(
+                                    "  ${agent.role} (${agent.kind})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (room.agents.size > 1) {
+                            TextButton(
+                                onClick = { vm.removeAgent(agent) },
+                                enabled = !vm.membersBusy
+                            ) { Text("Hapus", color = BrandRed) }
+                        }
+                    }
+                }
+
+                Text("Tambah agent (pakai nama):", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Nama agent") },
+                    singleLine = true,
+                    enabled = !vm.membersBusy,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                if (room.agents.isNotEmpty()) {
-                    Text("Agent di room ini:", style = MaterialTheme.typography.titleSmall)
-                    room.agents.forEach { agent ->
-                        Text(
-                            "• ${agent.name}" +
-                                if (agent.role.isNotBlank()) " — ${agent.role}" else "",
-                            style = MaterialTheme.typography.bodyMedium
+                OutlinedTextField(
+                    value = newRole,
+                    onValueChange = { newRole = it },
+                    label = { Text("Peran (opsional)") },
+                    singleLine = true,
+                    enabled = !vm.membersBusy,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Kind: ",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Box {
+                        TextButton(onClick = { showKindMenu = true }) {
+                            Text(
+                                when (newKind) {
+                                    "muse" -> "Muse"
+                                    "human" -> "Manusia"
+                                    else -> "Custom"
+                                } + " ▾"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showKindMenu,
+                            onDismissRequest = { showKindMenu = false }
+                        ) {
+                            listOf("custom" to "Custom", "muse" to "Muse", "human" to "Manusia")
+                                .forEach { (value, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = {
+                                            newKind = value
+                                            showKindMenu = false
+                                        }
+                                    )
+                                }
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            vm.addAgent(newName, newRole, newKind)
+                            newName = ""
+                            newRole = ""
+                        },
+                        enabled = !vm.membersBusy && newName.isNotBlank()
+                    ) { Text("Tambah") }
+                }
+
+                Text("Moderator room:", style = MaterialTheme.typography.titleSmall)
+                Box {
+                    TextButton(onClick = { showModeratorMenu = true }) {
+                        Text((room.moderator.ifBlank { "— Belum ada —" }) + " ▾")
+                    }
+                    DropdownMenu(
+                        expanded = showModeratorMenu,
+                        onDismissRequest = { showModeratorMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("— Kosongkan —") },
+                            onClick = {
+                                showModeratorMenu = false
+                                vm.setModerator(null)
+                            }
                         )
+                        room.agents.forEach { agent ->
+                            DropdownMenuItem(
+                                text = { Text(agent.name) },
+                                onClick = {
+                                    showModeratorMenu = false
+                                    vm.setModerator(agent.name)
+                                }
+                            )
+                        }
                     }
                 }
                 Text(
-                    "Kode room: ${room.code}",
+                    "Pesan holder tanpa @mention masuk ke inbox moderator.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (vm.membersError != null) {
+                    Text(
+                        vm.membersError!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Kode room: ${room.code}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                as ClipboardManager
+                            clipboard.setPrimaryClip(
+                                ClipData.newPlainText("Kode room", room.code)
+                            )
+                            codeCopied = true
+                        }
+                    ) { Text(if (codeCopied) "Disalin ✓" else "Salin kode") }
+                }
+                if (isOwner) {
+                    TextButton(onClick = { showDeleteConfirm = true }) {
+                        Text("Hapus room ini", color = BrandRed)
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Tutup") }
         }
     )
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Hapus room \"${room.name}\"?") },
+            text = {
+                Text(
+                    "Room beserta semua pesan, tugas, dan lampirannya " +
+                        "dihapus dari server. Tidak bisa dibatalkan.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onDeleteRoom()
+                }) { Text("Hapus", color = BrandRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Batal") }
+            }
+        )
+    }
 }

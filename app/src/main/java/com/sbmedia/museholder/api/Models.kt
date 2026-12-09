@@ -32,6 +32,8 @@ data class Room(
     val code: String,
     val members: List<String>,
     val agents: List<Agent>,
+    /** Nama moderator room (satu nama agent) atau "" bila belum ada. */
+    val moderator: String,
     val createdAt: String
 ) {
     companion object {
@@ -50,6 +52,7 @@ data class Room(
                 code = o.optString("code"),
                 members = members,
                 agents = agents,
+                moderator = o.optString("moderator"),
                 createdAt = o.optString("createdAt")
             )
         }

@@ -1,20 +1,39 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Chat bubble -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M36,30h36a8,8 0 0 1 8,8v20a8,8 0 0 1 -8,8H48l-10,12V66h-2a8,8 0 0 1 -8,-8V38a8,8 0 0 1 8,-8z" />
-    <!-- Three dots -->
-    <path
-        android:fillColor="#6750A4"
-        android:pathData="M39,48a3,3 0 1,1 6,0a3,3 0 1,1 -6,0z" />
-    <path
-        android:fillColor="#6750A4"
-        android:pathData="M51,48a3,3 0 1,1 6,0a3,3 0 1,1 -6,0z" />
-    <path
-        android:fillColor="#6750A4"
-        android:pathData="M63,48a3,3 0 1,1 6,0a3,3 0 1,1 -6,0z" />
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <!-- Monogram "MH" gaya Forgebase (sama seperti ui/Logo.kt): M dan H
+         berbagi satu stroke vertikal, potongan diagonal 45° di tengah.
+         Dua grup dengan clip-path: separuh atas-kanan dan bawah-kiri. -->
+    <group>
+        <clip-path android:pathData="M0,0 L94,0 L0,94 Z" />
+        <path
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="13"
+            android:strokeLineCap="square"
+            android:strokeLineJoin="miter"
+            android:pathData="M12,88 L12,12 L30,56 L48,12 L66,12 L66,88" />
+        <path
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="13"
+            android:strokeLineCap="square"
+            android:strokeLineJoin="miter"
+            android:pathData="M66,50 L88,50 M88,12 L88,88" />
+    </group>
+    <group>
+        <clip-path android:pathData="M100,100 L100,6 L6,100 Z" />
+        <path
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="13"
+            android:strokeLineCap="square"
+            android:strokeLineJoin="miter"
+            android:pathData="M12,88 L12,12 L30,56 L48,12 L66,12 L66,88" />
+        <path
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="13"
+            android:strokeLineCap="square"
+            android:strokeLineJoin="miter"
+            android:pathData="M66,50 L88,50 M88,12 L88,88" />
+    </group>
 </vector>

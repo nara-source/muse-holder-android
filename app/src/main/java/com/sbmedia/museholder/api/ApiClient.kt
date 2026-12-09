@@ -8,6 +8,9 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Draft agent saat membuat room: nama + kind + peran. */
+data class AgentDraft(val name: String, val kind: String, val role: String)
+
 /** Error HTTP dari API. [status] kode HTTP, message = field `error` server. */
 class ApiException(val status: Int, message: String) : Exception(message)
 
@@ -111,6 +114,17 @@ object ApiClient {
         }
     }
 
+    /** DELETE dengan body kosong (untuk hapus room / agent / akun). */
+    suspend fun deleteJson(path: String, token: String?): JSONObject =
+        withContext(Dispatchers.IO) {
+            val c = open(path, "DELETE", token)
+            try {
+                parseResponse(c)
+            } finally {
+                c.disconnect()
+            }
+        }
+
     // ---- Auth ----
 
     suspend fun register(name: String, email: String, password: String): AuthResult {
@@ -151,6 +165,33 @@ object ApiClient {
         }
     }
 
+    // ---- Akun Muse (agent) — sync ke server ----
+
+    /** Daftar Akun Muse milik pemilik (metadata saja, tanpa kredensial). */
+    suspend fun listAccounts(token: String): List<MuseAccount> {
+        val r = get("/api/accounts", token)
+        val arr = r.getJSONArray("accounts")
+        return List(arr.length()) { MuseAccount.fromServerJson(arr.getJSONObject(it)) }
+    }
+
+    /**
+     * Sinkronkan SEMUA Akun Muse lokal ke server (POST /api/sync).
+     * Hanya field metadata yang dikirim (lihat [MuseAccount.toSyncJson]).
+     */
+    suspend fun syncAccounts(token: String, accounts: List<MuseAccount>): JSONObject {
+        val body = JSONObject().apply {
+            put("accounts", org.json.JSONArray().apply {
+                for (a in accounts) put(a.toSyncJson())
+            })
+        }
+        return postJson("/api/sync", body, token)
+    }
+
+    /** Hapus satu Akun Muse di server. */
+    suspend fun deleteServerAccount(token: String, id: String) {
+        deleteJson("/api/accounts/$id", token)
+    }
+
     // ---- Rooms ----
 
     suspend fun listRooms(token: String): List<Room> {
@@ -159,15 +200,36 @@ object ApiClient {
         return List(arr.length()) { Room.fromJson(arr.getJSONObject(it)) }
     }
 
-    suspend fun createRoom(token: String, name: String, description: String): Room {
-        val r = postJson(
-            "/api/rooms",
-            JSONObject().apply {
-                put("name", name)
-                put("description", description)
-            },
-            token
-        )
+    /**
+     * Buat room. [agents] = SEMUA Akun Muse pemilik (name, kind "custom",
+     * role "Agent Muse") — semua akun otomatis anggota semua room,
+     * seperti syncMembers aplikasi lama. [moderator] = nama agent moderator
+     * atau null.
+     */
+    suspend fun createRoom(
+        token: String,
+        name: String,
+        description: String,
+        agents: List<AgentDraft> = emptyList(),
+        moderator: String? = null
+    ): Room {
+        val body = JSONObject().apply {
+            put("name", name)
+            put("description", description)
+            if (agents.isNotEmpty()) {
+                put("agents", org.json.JSONArray().apply {
+                    for (a in agents) {
+                        put(JSONObject().apply {
+                            put("name", a.name)
+                            put("kind", a.kind)
+                            put("role", a.role)
+                        })
+                    }
+                })
+            }
+            if (moderator != null) put("moderator", moderator)
+        }
+        val r = postJson("/api/rooms", body, token)
         return Room.fromJson(r.getJSONObject("room"))
     }
 
@@ -184,6 +246,74 @@ object ApiClient {
         val r = get("/api/rooms/$roomId", token)
         return Room.fromJson(r.getJSONObject("room"))
     }
+
+    /** Hapus room (hanya pemilik). Menghapus juga pesan + tugas + lampirannya di server. */
+    suspend fun deleteRoom(token: String, roomId: String) {
+        deleteJson("/api/rooms/$roomId", token)
+    }
+
+    // ---- Agent room (anggota lewat NAMA — bukan lewat login) ----
+
+    suspend fun listRoomAgents(token: String, roomId: String): List<Agent> {
+        val r = get("/api/rooms/$roomId/agents", token)
+        val arr = r.getJSONArray("agents")
+        return List(arr.length()) { Agent.fromJson(arr.getJSONObject(it)) }
+    }
+
+    /** Tambah agent ke room pakai nama (+ peran, kind custom/muse/human). Maks 10 agent. */
+    suspend fun addRoomAgent(
+        token: String,
+        roomId: String,
+        name: String,
+        role: String = "",
+        kind: String = "custom"
+    ): Agent {
+        val r = postJson(
+            "/api/rooms/$roomId/agents",
+            JSONObject().apply {
+                put("name", name)
+                put("role", role)
+                put("kind", kind)
+            },
+            token
+        )
+        return Agent.fromJson(r.getJSONObject("agent"))
+    }
+
+    /** Ubah nama / peran agent room (kind tidak bisa diubah). */
+    suspend fun updateRoomAgent(
+        token: String,
+        roomId: String,
+        agentId: String,
+        name: String? = null,
+        role: String? = null
+    ): Agent {
+        val body = JSONObject()
+        if (name != null) body.put("name", name)
+        if (role != null) body.put("role", role)
+        val r = patchJson("/api/rooms/$roomId/agents/$agentId", body, token)
+        return Agent.fromJson(r.getJSONObject("agent"))
+    }
+
+    /**
+     * Hapus agent room. 409 bila agent masih punya tugas IN_PROGRESS,
+     * 400 bila itu agent terakhir.
+     */
+    suspend fun deleteRoomAgent(token: String, roomId: String, agentId: String) {
+        deleteJson("/api/rooms/$roomId/agents/$agentId", token)
+    }
+
+    /** Pilih moderator room (nama agent) atau kosongkan (name = null). Hanya pemilik room. */
+    suspend fun setModerator(token: String, roomId: String, name: String?) {
+        val body = JSONObject()
+        if (name == null) body.put("name", JSONObject.NULL) else body.put("name", name)
+        postJson("/api/rooms/$roomId/moderator", body, token)
+    }
+
+    // ---- Health (publik) ----
+
+    /** Status server (untuk layar Pengaturan). */
+    suspend fun health(): JSONObject = get("/health", null)
 
     // ---- Messages ----
 

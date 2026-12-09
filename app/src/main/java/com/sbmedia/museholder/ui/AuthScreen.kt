@@ -1,14 +1,17 @@
 package com.sbmedia.museholder.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -21,24 +24,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 /**
- * Layar masuk / daftar (login lokal email + kata sandi).
- * Login Google belum didukung — butuh GOOGLE_CLIENT_ID di server.
- * Mode tambah akun: masuk dengan akun lain tanpa menghapus akun yang ada.
+ * Layar masuk / daftar PEMILIK (satu login email + kata sandi ke server).
+ * Tanpa mode tambah-akun: aplikasi hanya punya satu pemilik — Akun Muse
+ * (agent) dikelola dari layar Akun, bukan dari sini.
+ *
+ * Login Google belum didukung — server belum punya GOOGLE_CLIENT_ID.
+ * JANGAN pakai WEB_CLIENT_ID hardcode dari APK lama.
  */
 @Composable
 fun AuthScreen(
     busy: Boolean,
     error: String?,
     onLogin: (email: String, password: String) -> Unit,
-    onRegister: (name: String, email: String, password: String) -> Unit,
-    isAddAccount: Boolean = false,
-    showCancel: Boolean = false,
-    onCancelAdd: () -> Unit = {}
+    onRegister: (name: String, email: String, password: String) -> Unit
 ) {
     var isRegister by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -52,30 +56,27 @@ fun AuthScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // Logo monogram di atas kartu gradient.
+        Box(
+            modifier = Modifier
+                .size(96.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(brandGradient()),
+            contentAlignment = Alignment.Center
+        ) {
+            LogoMonogram(size = LogoSizeLarge)
+        }
+        Spacer(Modifier.height(16.dp))
         Text(
             text = "Muse Holder",
             style = MaterialTheme.typography.headlineMedium
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = if (isRegister) {
-                "Buat akun baru"
-            } else if (isAddAccount) {
-                "Tambah akun lain"
-            } else {
-                "Masuk ke akunmu"
-            },
+            text = if (isRegister) "Buat akun baru" else "Masuk ke akunmu",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (isAddAccount) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Akun yang sudah masuk tetap tersimpan — kamu bisa ganti akun kapan saja dari layar room.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
         Spacer(Modifier.height(24.dp))
 
         if (isRegister) {
@@ -120,22 +121,17 @@ fun AuthScreen(
         }
 
         Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = {
-                if (isRegister) onRegister(name.trim(), email.trim(), password)
-                else onLogin(email.trim(), password)
-            },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (busy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.height(20.dp),
-                    strokeWidth = 2.dp
-                )
-            } else {
-                Text(if (isRegister) "Daftar" else "Masuk")
-            }
+        if (busy) {
+            CircularProgressIndicator()
+        } else {
+            GradientButton(
+                text = if (isRegister) "Daftar" else "Masuk",
+                onClick = {
+                    if (isRegister) onRegister(name.trim(), email.trim(), password)
+                    else onLogin(email.trim(), password)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
         Spacer(Modifier.height(8.dp))
         TextButton(
@@ -147,13 +143,11 @@ fun AuthScreen(
                 else "Belum punya akun? Daftar"
             )
         }
-        if (showCancel) {
-            TextButton(
-                onClick = onCancelAdd,
-                enabled = !busy
-            ) {
-                Text("Batal")
-            }
-        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "Login Google belum tersedia — server belum punya GOOGLE_CLIENT_ID.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

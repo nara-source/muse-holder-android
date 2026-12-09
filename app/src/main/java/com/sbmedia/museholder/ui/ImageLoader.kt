@@ -49,3 +49,20 @@ fun rememberBitmap(url: String?): Bitmap? {
     }
     return bitmap
 }
+
+/** Muat bitmap dari path file lokal (untuk foto avatar Akun Muse). */
+@Composable
+fun rememberFileBitmap(path: String?): Bitmap? {
+    var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(path) {
+        bitmap = withContext(Dispatchers.IO) {
+            if (path.isNullOrBlank()) null
+            else try {
+                BitmapFactory.decodeFile(path)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    return bitmap
+}
