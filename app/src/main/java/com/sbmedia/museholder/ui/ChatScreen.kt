@@ -99,7 +99,7 @@ class ChatViewModel(
         super.onCleared()
     }
 
-    fun setError(message: String) {
+    fun showError(message: String) {
         error = message
     }
 
@@ -359,7 +359,7 @@ private fun handlePickedFile(context: Context, vm: ChatViewModel, uri: Uri) {
     }
     if (bytes == null || bytes.isEmpty()) return
     if (bytes.size > MAX_ATTACHMENT_BYTES) {
-        vm.setError("File terlalu besar — maks 10 MB")
+        vm.showError("File terlalu besar — maks 10 MB")
         return
     }
     vm.sendAttachment(bytes, filename, mime)
