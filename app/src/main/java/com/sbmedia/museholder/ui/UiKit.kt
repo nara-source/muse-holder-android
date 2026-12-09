@@ -39,7 +39,9 @@ fun GradientButton(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) brandGradient() else DarkSurface2)
+            // brandGradient() = Brush, DarkSurface2 = Color — tidak bisa
+            // dicampur dalam satu if (tidak ada overload background yang cocok).
+            .then(if (enabled) Modifier.background(brandGradient()) else Modifier.background(DarkSurface2))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center

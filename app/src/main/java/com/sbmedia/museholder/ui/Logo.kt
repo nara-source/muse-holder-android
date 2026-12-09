@@ -68,7 +68,9 @@ fun LogoMonogram(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier.size(size)) {
-        val scaleFactor = size.minDimension / 100f
+        // `size` di sini merujuk ke parameter Dp di atas, bukan ke ukuran
+        // kanvas — pakai this.size (DrawScope.size, dalam px) untuk skala.
+        val scaleFactor = this.size.minDimension / 100f
         val stroke = Stroke(width = 13f, cap = StrokeCap.Square, join = StrokeJoin.Miter)
         scale(scaleFactor, scaleFactor, pivot = Offset.Zero) {
             clipPath(clipUpper()) {
